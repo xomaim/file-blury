@@ -102,14 +102,20 @@ static BOOL CALLBACK StyleWindow(HWND hwnd, LPARAM) {
     if (lstrcmpW(cls, L"CabinetWClass") != 0) return TRUE;
     if (GetPropW(hwnd, L"FileBluryDone")) return TRUE;
 
+    // Explorer's own private Mica (attribute 1029) paints an opaque layer
+    // over everything - that's why our black areas stayed black. Turn it off.
+    int off = 0;
+    DwmSetWindowAttribute(hwnd, 1029, &off, sizeof(off));
+
     MARGINS m = { -1, -1, -1, -1 };
     RealDwmExtend(hwnd, &m);
-    if (SetWCA) {
-        ACCENT_POLICY ap = { 3 /* ACCENT_ENABLE_BLURBEHIND */, 0, 0, 0 };
-        WINCOMPATTRDATA d = { 19 /* WCA_ACCENT_POLICY */, &ap, sizeof(ap) };
-        SetWCA(hwnd, &d);
-    }
-    int dark = 1, backdrop = 3; // 3 = Acrylic
+
+    DWM_BLURBEHIND bb = {};
+    bb.dwFlags = DWM_BB_ENABLE;
+    bb.fEnable = TRUE;
+    DwmEnableBlurBehindWindow(hwnd, &bb);
+
+    int dark = 1, backdrop = 3; // 3 = Acrylic (real frosted blur)
     DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
     DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
     SetPropW(hwnd, L"FileBluryDone", (HANDLE)1);

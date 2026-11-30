@@ -12,49 +12,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      # ExplorerBlurMica by Maplespe (LGPL-3.0) - built from source
-      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          repository: Maplespe/ExplorerBlurMica
-          path: ebm
-          ref: 1.0.7   # newest tag with complete source code
-
-      - uses: microsoft/setup-msbuild@v2
-      - uses: nuget/setup-nuget@v2
-
-      - name: Build ExplorerBlurMica
-        shell: pwsh
-        working-directory: ebm
+          arch: x64
+      - name: Compile
+        shell: cmd
         run: |
-          msbuild ExplorerBlurMica.sln /m /p:Configuration=Release /p:Platform=x64
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Retrying with VS 2022 toolset"
-            msbuild ExplorerBlurMica.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          }
-
-      - name: Package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item ebm\build\x64\Release\ExplorerBlurMica.dll, ebm\build\x64\Release\*.cmd, ebm\build\x64\Release\config.ini pkg\
-          Copy-Item ebm\LICENSE pkg\LICENSE.txt
-          Copy-Item ebm\COPYING.LESSER pkg\COPYING.LESSER.txt
-          Set-Content pkg\HOW-TO-USE.txt "1. Right-click register.cmd > Run as administrator (blur on).`r`n2. Edit config.ini to change the look, then run register.cmd again.`r`n3. To remove: run uninstall.cmd as administrator.`r`n`r`nExplorerBlurMica by Maplespe, built from source: https://github.com/Maplespe/ExplorerBlurMica (LGPL-3.0)"
-          Compress-Archive -Path pkg\* -DestinationPath FileBlury.zip
-
+          mkdir out
+          cl /nologo /O2 /EHsc /LD /DUNICODE /D_UNICODE src\blurhook.cpp /Fo:out\ /Fe:out\FileBluryHook.dll
+          cl /nologo /O2 /EHsc /DUNICODE /D_UNICODE src\FileBlury.cpp /Fo:out\ /Fe:out\FileBlury.exe
+          del out\*.obj out\*.exp out\*.lib
+          echo FileBlury.exe --restore> out\TurnOff.bat
       - uses: actions/upload-artifact@v4
         with:
           name: FileBlury
-          path: pkg\
-
+          path: out\
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          Compress-Archive -Path out\* -DestinationPath FileBlury.zip
           gh release delete latest --yes --cleanup-tag 2>$null
-          gh release create latest FileBlury.zip -t "File Blury (latest)" -n "Unzip, right-click register.cmd > Run as administrator. Remove with uninstall.cmd. Built from ExplorerBlurMica by Maplespe (LGPL-3.0)."
+          gh release create latest FileBlury.zip -t "File Blury (latest)" -n "Unzip, run FileBlury.exe. Turn off: double-click TurnOff.bat"
           exit 0
