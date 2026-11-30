@@ -18,6 +18,7 @@ jobs:
         with:
           repository: Maplespe/ExplorerBlurMica
           path: ebm
+          ref: 1.0.7   # newest tag with complete source code
 
       - uses: microsoft/setup-msbuild@v2
       - uses: nuget/setup-nuget@v2
@@ -26,7 +27,6 @@ jobs:
         shell: pwsh
         working-directory: ebm
         run: |
-          nuget restore ExplorerBlurMica.sln
           msbuild ExplorerBlurMica.sln /m /p:Configuration=Release /p:Platform=x64
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Retrying with VS 2022 toolset"
@@ -38,8 +38,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item ebm\build\x64\Release\ExplorerBlurMica.dll pkg\
-          Copy-Item ebm\src\* pkg\
+          Copy-Item ebm\build\x64\Release\ExplorerBlurMica.dll, ebm\build\x64\Release\*.cmd, ebm\build\x64\Release\config.ini pkg\
           Copy-Item ebm\LICENSE pkg\LICENSE.txt
           Copy-Item ebm\COPYING.LESSER pkg\COPYING.LESSER.txt
           Set-Content pkg\HOW-TO-USE.txt "1. Right-click register.cmd > Run as administrator (blur on).`r`n2. Edit config.ini to change the look, then run register.cmd again.`r`n3. To remove: run uninstall.cmd as administrator.`r`n`r`nExplorerBlurMica by Maplespe, built from source: https://github.com/Maplespe/ExplorerBlurMica (LGPL-3.0)"
