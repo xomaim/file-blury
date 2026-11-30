@@ -1,0 +1,25 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile
+        shell: cmd
+        run: |
+          mkdir out
+          cl /nologo /O2 /EHsc /LD /DUNICODE /D_UNICODE src\blurhook.cpp /Fo:out\ /Fe:out\FileBluryHook.dll
+          cl /nologo /O2 /EHsc /DUNICODE /D_UNICODE src\FileBlury.cpp /Fo:out\ /Fe:out\FileBlury.exe
+          del out\*.obj out\*.exp out\*.lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileBlury
+          path: out\

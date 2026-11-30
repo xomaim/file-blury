@@ -1,0 +1,115 @@
+// FileBluryHook.dll - runs inside explorer.exe and makes File Explorer see-through.
+//
+// How it works:
+//  1. Extends the DWM frame over the whole Explorer window and asks for an
+//     Acrylic backdrop. Pixels that Explorer paints pure black (alpha 0) now
+//     show the blurred desktop behind the window.
+//  2. Hooks user32!FillRect in every loaded module (IAT patch). Whenever
+//     Explorer fills a background with a dark colour, we fill with pure black
+//     instead, so that area turns into blur.
+//
+// Experimental: if something looks broken, run FileBlury.exe --restore.
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <tlhelp32.h>
+
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
+static int (WINAPI* RealFillRect)(HDC, const RECT*, HBRUSH) = nullptr;
+
+static bool IsDark(COLORREF c) {
+    return GetRValue(c) < 60 && GetGValue(c) < 60 && GetBValue(c) < 60;
+}
+
+static int WINAPI HookFillRect(HDC hdc, const RECT* rc, HBRUSH br) {
+    COLORREF color;
+    ULONG_PTR v = (ULONG_PTR)br;
+    if (v > 0 && v <= 31) {
+        color = GetSysColor((int)v - 1);          // (HBRUSH)(COLOR_xxx + 1)
+    } else {
+        LOGBRUSH lb{};
+        if (!GetObjectW(br, sizeof(lb), &lb) || lb.lbStyle != BS_SOLID)
+            return RealFillRect(hdc, rc, br);
+        color = lb.lbColor;
+    }
+    if (IsDark(color))
+        return RealFillRect(hdc, rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    return RealFillRect(hdc, rc, br);
+}
+
+// Patch the import table of one module so its FillRect calls go to us.
+static void PatchModule(HMODULE mod) {
+    auto base = (BYTE*)mod;
+    auto dos = (IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    auto nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return;
+
+    for (auto imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); imp->Name; ++imp) {
+        auto thunk = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+        for (; thunk->u1.Function; ++thunk) {
+            if ((void*)thunk->u1.Function != (void*)RealFillRect) continue;
+            DWORD old;
+            if (VirtualProtect(&thunk->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) {
+                thunk->u1.Function = (ULONG_PTR)HookFillRect;
+                VirtualProtect(&thunk->u1.Function, sizeof(void*), old, &old);
+            }
+        }
+    }
+}
+
+static void PatchAllModules() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) return;
+    MODULEENTRY32W me{ sizeof(me) };
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&HookFillRect, &self);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (me.hModule != self) PatchModule(me.hModule);
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+}
+
+static BOOL CALLBACK StyleWindow(HWND hwnd, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != GetCurrentProcessId()) return TRUE;
+
+    wchar_t cls[64];
+    GetClassNameW(hwnd, cls, 64);
+    if (lstrcmpW(cls, L"CabinetWClass") != 0) return TRUE;
+    if (GetPropW(hwnd, L"FileBluryDone")) return TRUE;
+
+    MARGINS m = { -1, -1, -1, -1 };
+    DwmExtendFrameIntoClientArea(hwnd, &m);
+    int dark = 1, backdrop = 3; // 3 = Acrylic
+    DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+    DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
+    SetPropW(hwnd, L"FileBluryDone", (HANDLE)1);
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_ERASE);
+    return TRUE;
+}
+
+static DWORD WINAPI Worker(LPVOID) {
+    for (;;) {
+        PatchAllModules();          // catches DLLs Explorer loads later
+        EnumWindows(StyleWindow, 0);
+        Sleep(1000);
+    }
+}
+
+BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(mod);
+        RealFillRect = (int (WINAPI*)(HDC, const RECT*, HBRUSH))
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "FillRect");
+        if (RealFillRect) CloseHandle(CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr));
+    }
+    return TRUE;
+}
