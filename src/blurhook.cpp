@@ -20,6 +20,19 @@
 
 static int (WINAPI* RealFillRect)(HDC, const RECT*, HBRUSH) = nullptr;
 
+static HRESULT (WINAPI* RealDwmExtend)(HWND, const MARGINS*) = nullptr;
+
+// Explorer keeps resetting its own frame margins; force them to cover the whole window.
+static HRESULT WINAPI HookDwmExtend(HWND hwnd, const MARGINS*) {
+    MARGINS m = { -1, -1, -1, -1 };
+    return RealDwmExtend(hwnd, &m);
+}
+
+// Undocumented but stable API used by most blur tools.
+struct ACCENT_POLICY { int AccentState; int AccentFlags; DWORD GradientColor; int AnimationId; };
+struct WINCOMPATTRDATA { int Attribute; PVOID Data; SIZE_T SizeOfData; };
+static BOOL (WINAPI* SetWCA)(HWND, WINCOMPATTRDATA*) = nullptr;
+
 static bool IsDark(COLORREF c) {
     return GetRValue(c) < 60 && GetGValue(c) < 60 && GetBValue(c) < 60;
 }
@@ -52,10 +65,13 @@ static void PatchModule(HMODULE mod) {
     for (auto imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); imp->Name; ++imp) {
         auto thunk = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
         for (; thunk->u1.Function; ++thunk) {
-            if ((void*)thunk->u1.Function != (void*)RealFillRect) continue;
+            ULONG_PTR repl;
+            if ((void*)thunk->u1.Function == (void*)RealFillRect) repl = (ULONG_PTR)HookFillRect;
+            else if (RealDwmExtend && (void*)thunk->u1.Function == (void*)RealDwmExtend) repl = (ULONG_PTR)HookDwmExtend;
+            else continue;
             DWORD old;
             if (VirtualProtect(&thunk->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) {
-                thunk->u1.Function = (ULONG_PTR)HookFillRect;
+                thunk->u1.Function = repl;
                 VirtualProtect(&thunk->u1.Function, sizeof(void*), old, &old);
             }
         }
@@ -87,7 +103,12 @@ static BOOL CALLBACK StyleWindow(HWND hwnd, LPARAM) {
     if (GetPropW(hwnd, L"FileBluryDone")) return TRUE;
 
     MARGINS m = { -1, -1, -1, -1 };
-    DwmExtendFrameIntoClientArea(hwnd, &m);
+    RealDwmExtend(hwnd, &m);
+    if (SetWCA) {
+        ACCENT_POLICY ap = { 3 /* ACCENT_ENABLE_BLURBEHIND */, 0, 0, 0 };
+        WINCOMPATTRDATA d = { 19 /* WCA_ACCENT_POLICY */, &ap, sizeof(ap) };
+        SetWCA(hwnd, &d);
+    }
     int dark = 1, backdrop = 3; // 3 = Acrylic
     DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
     DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
@@ -109,7 +130,11 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(mod);
         RealFillRect = (int (WINAPI*)(HDC, const RECT*, HBRUSH))
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "FillRect");
-        if (RealFillRect) CloseHandle(CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr));
+        RealDwmExtend = (HRESULT (WINAPI*)(HWND, const MARGINS*))
+            GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmExtendFrameIntoClientArea");
+        SetWCA = (BOOL (WINAPI*)(HWND, WINCOMPATTRDATA*))
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
+        if (RealFillRect && RealDwmExtend) CloseHandle(CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr));
     }
     return TRUE;
 }
