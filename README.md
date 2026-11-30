@@ -1,15 +1,14 @@
 # File Blury
 
-Makes Windows 11 File Explorer see-through with a blurred (Acrylic) background.
+Glassy, blurred Windows 11 File Explorer.
 
-## Use
-1. Download the **FileBlury** artifact from the latest run in the Actions tab and unzip it.
-2. Keep `FileBlury.exe` and `FileBluryHook.dll` in the same folder.
-3. Turn on Settings → Personalization → Colors → Dark mode + Transparency effects.
-4. Run `FileBlury.exe`, then open File Explorer.
+**Download:** https://github.com/xomaim/file-blury/releases/download/latest/FileBlury.zip
 
-To undo: run `FileBlury.exe --restore` (restarts Explorer). The effect also goes away when you restart or sign out.
+1. Unzip it.
+2. Right-click `register.cmd` → **Run as administrator**.
+3. Change the look in `config.ini` (effect, colour, opacity), then run `register.cmd` again.
+4. To remove: run `uninstall.cmd` as administrator.
 
-## Notes
-- Experimental. Works by loading a DLL into explorer.exe, so antivirus may warn about it.
-- Code: `src/blurhook.cpp` (the effect) and `src/FileBlury.cpp` (the loader).
+The release is built automatically from source of
+[ExplorerBlurMica](https://github.com/Maplespe/ExplorerBlurMica) by Maplespe (LGPL-3.0).
+`src/` holds our own experimental version.
