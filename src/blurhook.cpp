@@ -13,6 +13,8 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
+#include <cstring>
+#include <cwchar>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "user32.lib")
@@ -32,6 +34,24 @@ static HRESULT WINAPI HookDwmExtend(HWND hwnd, const MARGINS*) {
 struct ACCENT_POLICY { int AccentState; int AccentFlags; DWORD GradientColor; int AnimationId; };
 struct WINCOMPATTRDATA { int Attribute; PVOID Data; SIZE_T SizeOfData; };
 static BOOL (WINAPI* SetWCA)(HWND, WINCOMPATTRDATA*) = nullptr;
+
+// 0 = blur (default), 1 = acrylic. Put the word "acrylic" in effect.txt next to the DLL to switch.
+static int g_effect = 0;
+
+static void LoadEffect(HMODULE self) {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(self, path, MAX_PATH);
+    wchar_t* slash = wcsrchr(path, L'\\');
+    if (!slash) return;
+    lstrcpyW(slash + 1, L"effect.txt");
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    char buf[32] = {};
+    DWORD n = 0;
+    ReadFile(f, buf, sizeof(buf) - 1, &n, nullptr);
+    CloseHandle(f);
+    if (strstr(buf, "acrylic")) g_effect = 1;
+}
 
 static bool IsDark(COLORREF c) {
     return GetRValue(c) < 60 && GetGValue(c) < 60 && GetBValue(c) < 60;
@@ -115,9 +135,20 @@ static BOOL CALLBACK StyleWindow(HWND hwnd, LPARAM) {
     bb.fEnable = TRUE;
     DwmEnableBlurBehindWindow(hwnd, &bb);
 
-    int dark = 1, backdrop = 3; // 3 = Acrylic (real frosted blur)
+    int dark = 1;
     DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
-    DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
+
+    if (g_effect == 0 && SetWCA) {
+        // Classic blur-behind: always blurs, even when the window isn't focused.
+        int none = 1;
+        DwmSetWindowAttribute(hwnd, 38, &none, sizeof(none));
+        ACCENT_POLICY ap = { 3 /* ACCENT_ENABLE_BLURBEHIND */, 0, 0, 0 };
+        WINCOMPATTRDATA d = { 19 /* WCA_ACCENT_POLICY */, &ap, sizeof(ap) };
+        SetWCA(hwnd, &d);
+    } else {
+        int backdrop = 3; // Acrylic system backdrop
+        DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
+    }
     SetPropW(hwnd, L"FileBluryDone", (HANDLE)1);
     RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_ERASE);
     return TRUE;
@@ -134,6 +165,7 @@ static DWORD WINAPI Worker(LPVOID) {
 BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(mod);
+        LoadEffect(mod);
         RealFillRect = (int (WINAPI*)(HDC, const RECT*, HBRUSH))
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "FillRect");
         RealDwmExtend = (HRESULT (WINAPI*)(HWND, const MARGINS*))

@@ -23,6 +23,7 @@ jobs:
           cl /nologo /O2 /EHsc /DUNICODE /D_UNICODE src\FileBlury.cpp /Fo:out\ /Fe:out\FileBlury.exe
           del out\*.obj out\*.exp out\*.lib
           echo FileBlury.exe --restore> out\TurnOff.bat
+          echo blur> out\effect.txt
       - uses: actions/upload-artifact@v4
         with:
           name: FileBlury
